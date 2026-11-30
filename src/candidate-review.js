@@ -9,7 +9,14 @@ function formatTimestamp(milliseconds) {
   return milliseconds % 1000 ? `${clock}.${String(milliseconds % 1000).padStart(3, "0")}` : clock;
 }
 
-export function initCandidateReview({ ytUrl, invoke, listen, exportClips }) {
+export function seconds(value) {
+  if (!/^(?:\d+:){0,2}\d+(?:\.\d+)?$/.test(value)) return NaN;
+  const parts = value.split(":").map(Number);
+  if (parts.slice(1).some(part => part >= 60)) return NaN;
+  return parts.reduce((total, part) => total * 60 + part, 0);
+}
+
+export function initCandidateReview({ ytUrl, invoke, listen, exportClips, exportPresets }) {
   const search = document.getElementById("find-candidates");
   const status = document.getElementById("candidate-status");
   const list = document.getElementById("candidate-list");
@@ -245,16 +252,11 @@ export function initCandidateReview({ ytUrl, invoke, listen, exportClips }) {
     reassess.disabled = reassessing;
     editorStatus.textContent = candidate.result?.path || "";
     showStaleAssessment();
+    exportPresets.open(candidate.exportStyle);
     editor.showModal();
     preview.open(source());
   }
 
-  function seconds(value) {
-    if (!/^(?:\d+:){0,2}\d+(?:\.\d+)?$/.test(value)) return NaN;
-    const parts = value.split(":").map(Number);
-    if (parts.slice(1).some(part => part >= 60)) return NaN;
-    return parts.reduce((total, part) => total * 60 + part, 0);
-  }
 
   function showStaleAssessment() {
     const [start, end] = range();
@@ -285,12 +287,18 @@ export function initCandidateReview({ ytUrl, invoke, listen, exportClips }) {
 
   function saveEditor() {
     const [start, end] = range();
-    if (!validRange(start, end)) return false;
+    if (!validRange(start, end) || !exportPresets.validateLayers()) return false;
     if (!editing.number) {
       editing.number = nextClipNumber++;
       candidates.push(editing);
     }
-    if (editing.start !== start || editing.end !== end) editing.result = null;
+    const exportStyle = exportPresets.read();
+    if (editing.start !== start || editing.end !== end
+      || JSON.stringify(exportPresets.optionsFor(editing.exportStyle)) !== JSON.stringify(exportStyle.options)
+      || JSON.stringify(editing.exportStyle?.layers ?? []) !== JSON.stringify(exportStyle.layers)) {
+      editing.result = null;
+    }
+    editing.exportStyle = exportStyle;
     editing.start = start;
     editing.end = end;
     persistProject();
@@ -439,7 +447,10 @@ export function initCandidateReview({ ytUrl, invoke, listen, exportClips }) {
         if (candidates.some(clip => clip.start_ms === candidate.start_ms && clip.end_ms === candidate.end_ms)) continue;
         const start = formatTimestamp(candidate.start_ms);
         const end = formatTimestamp(candidate.end_ms);
-        candidates.push({ ...candidate, number: nextClipNumber++, start, end, assessedRange: [start, end] });
+        candidates.push({
+          ...candidate, number: nextClipNumber++, start, end,
+          assessedRange: [start, end]
+        });
       }
       renderCandidates();
     } catch (error) {

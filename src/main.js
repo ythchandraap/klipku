@@ -1,4 +1,6 @@
-import { initCandidateReview } from "./candidate-review.js";
+import { initCandidateReview, seconds } from "./candidate-review.js";
+import { initExportPresets } from "./export-presets.js";
+import { initClipLayers, rasterizeLayers } from "./clip-layers.js";
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -27,7 +29,7 @@ const ICONS = {
 let statusBadge, setupSection, mainSection;
 let btnInstallTools, installProgressContainer, installTaskName, installTaskPct, installBar, installMsg;
 let ytUrl, savePath, apiKey, btnBrowse;
-let povTracking, panSpeed, panVal, subColor, subSize, subFont, subOutlineColor, subMarginV, channelSwitcher, settingsDialog;
+let exportPresets, settingsDialog;
 let clipperProgressContainer, clipperBar, clipperTaskPct, clipperTaskName, logText;
 
 // Steps indicators
@@ -152,16 +154,9 @@ async function exportClips(clips, { onResult = () => {} } = {}) {
     url,
     apiType: mode,
     apiKey: mode === "cloud" ? key : null,
-    apiModel: mode === "cloud" ? "whisper-large-v3-turbo" : null,
-    subtitleColor: subColor.value,
-    subtitleSize: parseInt(subSize.value) || 24,
-    subtitleFont: subFont.value || "Arial",
-    subtitleOutlineColor: subOutlineColor.value,
-    subtitleMarginV: parseInt(subMarginV.value) || 50,
-    isPov: povTracking.checked,
-    alpha: parseFloat(panSpeed.value) / 100,
-    channelName: channelSwitcher.value
+    apiModel: mode === "cloud" ? "whisper-large-v3-turbo" : null
   };
+  const styles = clips.map(clip => exportPresets.optionsFor(clip.exportStyle));
   exportInProgress = true;
   clipperProgressContainer.classList.remove("hidden");
   const batchId = `${Date.now()}_${++exportSequence}`;
@@ -209,8 +204,10 @@ async function exportClips(clips, { onResult = () => {} } = {}) {
       const suffix = clip.number ? `_kandidat-${clip.number}` : "";
       try {
         const savePath = await window.__TAURI__.path.join(path, `klipku_clip_${batchId}${suffix}.mp4`);
+        const durationMs = Math.round((seconds(clip.end) - seconds(clip.start)) * 1000);
+        const layers = await rasterizeLayers(clip.exportStyle?.layers, durationMs);
         const savedPath = await invoke("start_clipper", {
-          ...options, startTime: clip.start, endTime: clip.end, savePath
+          ...options, ...styles[index], startTime: clip.start, endTime: clip.end, savePath, layers
         });
         completed += 1;
         onResult(clip, { path: savedPath || savePath });
@@ -256,15 +253,14 @@ window.addEventListener("DOMContentLoaded", () => {
   
   ytUrl = document.getElementById("yt-url");
   savePath = document.getElementById("save-path");
-  initCandidateReview({ ytUrl, invoke, listen, exportClips });
   apiKey = document.getElementById("api-key");
   btnBrowse = document.getElementById("btn-browse");
   settingsDialog = document.getElementById("settings-dialog");
   document.getElementById("open-settings").addEventListener("click", () => settingsDialog.showModal());
-  channelSwitcher = document.getElementById("export-channel-switcher");
+  const channelSwitcher = document.getElementById("export-channel-switcher");
   const settingsChannelSwitcher = document.getElementById("channel-switcher");
   const channelSwitchers = [
-    document.getElementById("header-channel-switcher"), channelSwitcher, settingsChannelSwitcher
+    document.getElementById("header-channel-switcher"), settingsChannelSwitcher
   ];
   const channelName = document.getElementById("channel-name");
   const removeChannel = document.getElementById("remove-channel");
@@ -282,7 +278,9 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderChannelSwitchers() {
-    for (const switcher of channelSwitchers) {
+    const editorChannel = document.getElementById("candidate-editor").open ? channelSwitcher.value : activeChannel;
+    const validEditorChannel = channels.includes(editorChannel) ? editorChannel : "";
+    for (const switcher of [...channelSwitchers, channelSwitcher]) {
       switcher.replaceChildren();
       for (const name of ["", ...channels]) {
         const option = document.createElement("option");
@@ -290,7 +288,7 @@ window.addEventListener("DOMContentLoaded", () => {
         option.textContent = name || "Tanpa metadata channel";
         switcher.append(option);
       }
-      switcher.value = activeChannel;
+      switcher.value = switcher === channelSwitcher ? validEditorChannel : activeChannel;
     }
     removeChannel.disabled = !activeChannel;
   }
@@ -326,15 +324,19 @@ window.addEventListener("DOMContentLoaded", () => {
     settingsChannelSwitcher.focus();
   });
 
-  povTracking = document.getElementById("pov-tracking");
-  panSpeed = document.getElementById("pan-speed");
-  panVal = document.getElementById("pan-val");
-  subColor = document.getElementById("sub-color");
-  subSize = document.getElementById("sub-size");
-  subFont = document.getElementById("sub-font");
-  subOutlineColor = document.getElementById("sub-outline-color");
-  subMarginV = document.getElementById("sub-margin-v");
-  
+  const layerPanel = initClipLayers({
+    start: document.getElementById("candidate-editor-start"),
+    end: document.getElementById("candidate-editor-end"),
+    seconds,
+  });
+  exportPresets = initExportPresets({
+    layerPanel,
+    channel: channelSwitcher,
+    activeChannel: () => activeChannel,
+    hasChannel: name => name === "" || channels.includes(name),
+  });
+  initCandidateReview({ ytUrl, invoke, listen, exportClips, exportPresets });
+
   clipperProgressContainer = document.getElementById("clipper-progress-container");
   clipperBar = document.getElementById("clipper-bar");
   clipperTaskPct = document.getElementById("clipper-task-pct");
@@ -360,12 +362,6 @@ window.addEventListener("DOMContentLoaded", () => {
       });
       document.getElementById(`tab-${currentTab}`).classList.add("active");
     });
-  });
-
-  // Slider control
-  panSpeed.addEventListener("input", () => {
-    const val = (parseFloat(panSpeed.value) / 100).toFixed(2);
-    panVal.textContent = `Halus (${val})`;
   });
 
   // Native File Picker Browse Folder

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 class Element {
   handlers = new Map();
   children = [];
+  dataset = {};
   value = "";
   textContent = "";
   classes = new Set();
@@ -19,6 +20,8 @@ class Element {
   readyState = 0;
   paused = true;
 
+  get valueAsNumber() { return this.value === "" ? NaN : Number(this.value); }
+
   setAttribute() {}
   removeAttribute(name) { delete this[name]; }
   dispatchEvent(event) { void this.fire(event.type); }
@@ -26,8 +29,14 @@ class Element {
   pause() { this.paused = true; }
   async play() { this.paused = false; }
 
-  addEventListener(event, handler) { this.handlers.set(event, handler); }
-  async fire(event) { await this.handlers.get(event)?.({ preventDefault() {} }); }
+  addEventListener(event, handler) {
+    this.handlers.set(event, [...(this.handlers.get(event) ?? []), handler]);
+  }
+  setPointerCapture() {}
+  getBoundingClientRect() { return { left: 0, width: 300, height: 300 }; }
+  async fire(event, data = {}) {
+    for (const handler of this.handlers.get(event) ?? []) await handler({ preventDefault() {}, ...data });
+  }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren() { this.children = []; }
   focus() {}
@@ -36,10 +45,23 @@ class Element {
   querySelector() { return new Element(); }
 }
 
+function mockCanvas(node) {
+  let rendered = [];
+  const context = {
+    clearRect() { rendered = []; },
+    strokeText() {},
+    fillText(text, x, y) { rendered.push([text, x, y]); },
+    drawImage(image, x, y) { rendered.push([image.name, x, y]); }
+  };
+  node.getContext = () => context;
+  node.toDataURL = () => `data:image/png;base64,${Buffer.from(JSON.stringify(rendered)).toString("base64")}`;
+  node.rendered = () => rendered;
+}
+
 test("clip export controls and detailed progress are inside the editor", () => {
   const html = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
   const editor = html.match(/<dialog id="candidate-editor"[\s\S]*?<\/dialog>/)[0];
-  for (const id of ["sub-color", "pov-tracking", "export-channel-switcher", "clipper-progress-container"]) {
+  for (const id of ["export-preset", "add-logo-layer", "layer-timed", "sub-color", "pov-tracking", "export-channel-switcher", "clipper-progress-container"]) {
     assert.ok(editor.includes(`id="${id}"`));
     assert.equal(html.split(`id="${id}"`).length, 2);
   }
@@ -48,14 +70,50 @@ test("clip export controls and detailed progress are inside the editor", () => {
 test("candidate selection and edits reach the existing Tauri export command", async () => {
   const elements = new Map();
   const element = id => {
-    if (!elements.has(id)) elements.set(id, new Element());
+    if (!elements.has(id)) {
+      const node = new Element();
+      if (id === "clip-layer-canvas") mockCanvas(node);
+      elements.set(id, node);
+    }
     return elements.get(id);
   };
   globalThis.document = {
     getElementById: element,
     querySelectorAll: () => [],
     querySelector: selector => element(selector),
-    createElement: () => new Element(),
+    createElement: tag => {
+      const node = new Element();
+      if (tag === "canvas") mockCanvas(node);
+      return node;
+    },
+  };
+  const assets = new Map();
+  globalThis.createImageBitmap = async blob => ({ name: blob.name, width: 2, height: 2, close() {} });
+  globalThis.indexedDB = {
+    open() {
+      const request = {
+        result: {
+          transaction() {
+            const transaction = {
+              objectStore: () => ({
+                put(blob, key) {
+                  assets.set(key, blob);
+                  queueMicrotask(() => transaction.oncomplete());
+                  return {};
+                },
+                get(key) {
+                  queueMicrotask(() => transaction.oncomplete());
+                  return { result: assets.get(key) };
+                }
+              })
+            };
+            return transaction;
+          }
+        }
+      };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    }
   };
   const requests = [];
   let failReassessment = true;
@@ -161,10 +219,69 @@ test("candidate selection and edits reach the existing Tauri export command", as
     failReassessment = false;
     await element("reassess-candidate").fire("click");
     assert.equal(element("candidate-editor-reason").textContent, "Pembuka lebih langsung.");
+    element("sub-color").value = "#ffffff";
+    element("sub-size").value = "32";
+    element("pov-tracking").checked = false;
+    element("pan-speed").value = "8";
+    element("export-channel-switcher").value = "KlipKu Channel";
+    await element("export-channel-switcher").fire("change");
+    assert.equal(element("header-channel-switcher").value, "Channel Lama");
+    await element("add-text-layer").fire("click");
+    element("layer-text").value = "Judul";
+    await element("layer-text").fire("input");
+    await element("add-text-layer").fire("click");
+    element("layer-text").value = "Nama";
+    await element("layer-text").fire("input");
+    element("layer-timed").checked = true;
+    await element("layer-timed").fire("input");
+    element("layer-start").value = "2";
+    await element("layer-start").fire("input");
+    element("layer-end").value = "7";
+    await element("layer-end").fire("input");
+    await element("layer-backward").fire("click");
+    video.currentTime = 13.5;
+    await video.fire("timeupdate");
+    assert.deepEqual(element("clip-layer-canvas").rendered().map(([line]) => line), ["Judul"]);
+    video.currentTime = 15.5;
+    await video.fire("timeupdate");
+    assert.deepEqual(element("clip-layer-canvas").rendered().map(([line]) => line), ["Nama", "Judul"]);
+    const pngHeader = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2);
+    const logo = new Blob([pngHeader], { type: "image/png" });
+    logo.name = "logo.png";
+    element("layer-logo-file").files = [logo];
+    await element("layer-logo-file").fire("change");
+    assert.equal(assets.size, 1);
+    assert.deepEqual(element("clip-layer-canvas").rendered().map(([line]) => line), ["Nama", "Judul", "logo.png"]);
+    element("export-preset-name").value = "Klip putih";
+    await element("save-export-preset").fire("click");
+    assert.equal(element("export-preset").value, "Klip putih");
+    element("sub-size").value = "40";
+    await element("sub-size").fire("input");
+    assert.equal(element("export-preset").value, "");
     await element("candidate-editor-form").fire("submit");
     await editorButton(1).fire("click");
     assert.equal(element("candidate-editor-start").value, "00:01:05");
     assert.equal(element("candidate-editor-end").value, "00:01:35");
+    assert.equal(element("sub-size").value, "24");
+    element("export-preset").value = "Klip putih";
+    await element("export-preset").fire("change");
+    assert.equal(element("sub-size").value, "32");
+    assert.equal(element("pan-val").textContent, "Halus (0.08)");
+    assert.equal(element("export-channel-switcher").value, "KlipKu Channel");
+    await element("layer-list").children[0].children[0].fire("click");
+    assert.equal(element("layer-text").value, "Nama");
+    element("layer-text").value = "Nama klip kedua";
+    await element("layer-text").fire("input");
+    const frame = element("layer-selection-box");
+    await frame.fire("pointerdown", { target: frame, pointerId: 1, clientX: 0, clientY: 0 });
+    await frame.fire("pointermove", { pointerId: 1, clientX: 120, clientY: 0 });
+    await frame.fire("pointerup", { pointerId: 1 });
+    assert.equal(Number(element("layer-x").value), 50);
+    const track = element("layer-tracks").children[0].children[1].children[0];
+    await track.fire("pointerdown", { target: track.children[0], pointerId: 2, clientX: 20 });
+    await track.fire("pointermove", { pointerId: 2, clientX: 30 });
+    await track.fire("pointerup", { pointerId: 2 });
+    assert.equal(Number(element("layer-start").value), 3);
     await element("export-editor-candidate").fire("click");
     assert.equal(element("candidate-editor").open, true);
     assert.match(element("candidate-editor-status").textContent, /Tersimpan di/);
@@ -186,6 +303,19 @@ test("candidate selection and edits reach the existing Tauri export command", as
     assert.match(batch[0].args.savePath, /_kandidat-1\.mp4$/);
     assert.match(batch[1].args.savePath, /_kandidat-2\.mp4$/);
     assert.notEqual(batch[1].args.savePath, individual.args.savePath);
+    assert.deepEqual(batch.map(call => [
+      call.args.subtitleSize, call.args.subtitleColor, call.args.isPov, call.args.alpha, call.args.channelName
+    ]), [
+      [40, "#ffffff", false, 0.08, "KlipKu Channel"],
+      [32, "#ffffff", false, 0.08, "KlipKu Channel"],
+      [24, "#ffff00", true, 0.05, "Channel Lama"],
+    ]);
+    const rasterText = layer => JSON.parse(Buffer.from(layer.png, "base64"))[0];
+    assert.deepEqual(batch[0].args.layers.map(layer => [layer.startMs, layer.endMs, rasterText(layer)]),
+      [[2000, 7000, ["Nama", 54, 96]], [0, 28500, ["Judul", 54, 96]], [0, 28500, ["logo.png", 54, 96]]]);
+    assert.deepEqual(batch[1].args.layers.map(layer => [layer.startMs, layer.endMs, rasterText(layer)]),
+      [[3000, 7000, ["Nama klip kedua", 270, 96]], [0, 30000, ["Judul", 54, 96]], [0, 30000, ["logo.png", 54, 96]]]);
+    assert.deepEqual(batch[2].args.layers, []);
     assert.equal(batch[2].args.apiType, "local");
     assert.equal(batch[2].args.channelName, "Channel Lama");
     assert.match(element("candidate-export-status").textContent, /3 dari 3/);
@@ -207,13 +337,17 @@ test("candidate selection and edits reach the existing Tauri export command", as
     assert.match(restored[0].children[0].textContent, /00:00:12.500 – 00:00:41/);
     assert.match(restored[2].children[0].textContent, /Klip manual/);
     assert.ok(restored[1].children.some(node => node.textContent === `Tersimpan di ${batch[1].args.savePath}`));
-    assert.equal(requests.length, previousRequests);
+    await restored[0].children.find(node => node.textContent === "Buka editor").fire("click");
+    assert.equal(element("sub-size").value, "40");
+    assert.ok(element("export-preset").children.some(option => option.value === "Klip putih"));
+    element("candidate-editor").close();
     await element("change-video").fire("click");
     element("yt-url").value = "https://www.youtube.com/watch?v=abcdefghijk";
     await element("video-source-form").fire("submit");
     assert.equal(element("candidate-list").children.length, 3);
-    assert.equal(requests.length, previousRequests);
+    assert.ok(requests.slice(previousRequests).every(call => call.command === "prepare_clip_preview"));
     await element("change-video").fire("click");
+    const beforeDelete = requests.length;
     const deleteProject = element("saved-project-list").children[0].children[1];
     let confirmDelete = false;
     window.confirm = message => {
@@ -226,7 +360,7 @@ test("candidate selection and edits reach the existing Tauri export command", as
     await deleteProject.fire("click");
     assert.equal(element("saved-project-list").children.length, 0);
     assert.deepEqual(JSON.parse(preferences.get("klipku.projects.v1")), []);
-    assert.equal(requests.length, previousRequests);
+    assert.equal(requests.length, beforeDelete);
     failAnalysis = true;
     element("yt-url").value = "https://youtu.be/abcdefghijl";
     await element("video-source-form").fire("submit");
@@ -241,5 +375,7 @@ test("candidate selection and edits reach the existing Tauri export command", as
   } finally {
     delete globalThis.document;
     delete globalThis.window;
+    delete globalThis.indexedDB;
+    delete globalThis.createImageBitmap;
   }
 });

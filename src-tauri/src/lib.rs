@@ -12,6 +12,7 @@ mod renderer;
 mod clip_analysis;
 mod clip_transcript;
 mod clip_preview;
+mod clip_layers;
 
 use clip_analysis::{analyze_clip_candidates, reassess_clip_candidate};
 
@@ -258,6 +259,7 @@ async fn start_clipper(
     subtitle_margin_v: u32,
     is_pov: bool,
     alpha: f32,
+    layers: Option<Vec<clip_layers::RasterLayer>>,
 ) -> Result<String, String> {
     // 1. Resolve tool paths
     let yt_dlp_path = utils::get_tool_path(&app, "yt-dlp")?;
@@ -278,6 +280,7 @@ async fn start_clipper(
     let audio_path = temp_dir.path().join("audio.wav");
     let srt_path = temp_dir.path().join("subs.srt");
     
+    let layers = clip_layers::prepare(layers.unwrap_or_default(), temp_dir.path()).await?;
     // 3. STEP 1: Download Video Segment
     app.emit("clipper-progress", ProgressPayload {
         task: "download".to_string(),
@@ -354,13 +357,15 @@ async fn start_clipper(
     }).unwrap();
     
     let final_output = PathBuf::from(&save_path);
+    let base_output = temp_dir.path().join("base.mp4");
+    let render_output = if layers.is_empty() { &final_output } else { &base_output };
     let app_clone2 = app.clone();
     
     renderer::render_cropped_video(
         &raw_video_path,
         &audio_path,
         Some(&srt_path),
-        &final_output,
+        render_output,
         &ffmpeg_path,
         &ffprobe_path,
         &detector_model,
@@ -381,6 +386,15 @@ async fn start_clipper(
         }
     ).await?;
     
+    if !layers.is_empty() {
+        app.emit("clipper-progress", ProgressPayload {
+            task: "render".into(),
+            progress: 95.0,
+            message: "Menggabungkan layer logo dan teks…".into(),
+        }).map_err(|error| error.to_string())?;
+        clip_layers::composite(&base_output, &final_output, &ffmpeg_path, &ffprobe_path, &layers).await?;
+    }
+
     app.emit("clipper-progress", ProgressPayload {
         task: "done".to_string(),
         progress: 100.0,

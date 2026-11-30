@@ -13,6 +13,10 @@ Jalankan Ollama di perangkat, lalu pasang model awal dengan `ollama pull qwen2.5
 3. Tampilkan hingga tiga kandidat dalam urutan kualitas editorial. Setiap kandidat menampilkan waktu awal dan akhir, alasan singkat berdasarkan isi klip, serta satu saran edit yang konkret jika ada. Contoh saran, “Geser awal dari 08:12 ke 08:16 untuk langsung masuk ke pertanyaan.”
 4. **Pakai rentang ini** mengisi kolom awal dan akhir yang sudah ada. Saat batas digeser, tandai penilaian lama sebagai **Berdasarkan batas sebelumnya**. **Nilai ulang** menilai rentang terbaru saat diminta. Pengguna bisa mengekspor tanpa menunggu penilaian ulang.
 
+## Layer di editor
+
+Geser layer yang dipilih langsung di pratinjau dan tarik pegangan untuk mengubah ukurannya. Setiap layer punya track yang bisa memilih layer, menggeser waktu tampil, atau memangkas kedua batas. Posisi dan waktu yang presisi tetap bisa diisi lewat kolom editor. Track memakai waktu relatif terhadap awal klip. Preset menyimpan urutan dan pengaturan layer, sedangkan perubahan di satu klip mengikuti klip itu saat ekspor batch.
+
 ## Sumber transkrip dan penilaian
 
 - Utamakan subtitle YouTube bertimestamp. Jika subtitle tidak tersedia atau timestamp-nya terlalu kasar untuk memilih batas klip, transkripsikan audio dengan Whisper lokal. Pengambilan video atau subtitle YouTube tetap membutuhkan internet. Transkripsi dan penilaian untuk pilot berjalan di perangkat tanpa kredensial cloud.

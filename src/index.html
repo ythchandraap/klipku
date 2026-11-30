@@ -147,23 +147,74 @@
       <p id="candidate-editor-reason"></p>
       <p id="candidate-editor-suggestion"></p>
       <form id="candidate-editor-form">
-        <div class="editor-preview">
-          <video id="clip-preview-video" class="hidden" controls playsinline preload="metadata" aria-label="Pratinjau video sumber"></video>
-          <p id="clip-preview-status" role="status"></p>
-          <button type="button" id="retry-clip-preview" class="btn secondary hidden">Coba muat ulang</button>
-          <div id="clip-preview-timeline" class="hidden">
-            <div class="preview-track" aria-hidden="true"></div>
-            <label class="preview-boundary">
-              <span>Awal klip</span>
-              <input type="range" id="clip-preview-start" min="0" step="1" />
-            </label>
-            <label class="preview-boundary">
-              <span>Akhir klip</span>
-              <input type="range" id="clip-preview-end" min="0" step="1" />
-            </label>
-            <button type="button" id="play-clip-range" class="btn secondary">Putar rentang</button>
+        <div class="layer-workspace">
+          <div class="editor-preview">
+            <div class="layer-stage">
+              <video id="clip-preview-video" class="hidden" controls playsinline preload="metadata" aria-label="Pratinjau video sumber"></video>
+              <canvas id="clip-layer-canvas" width="540" height="960" aria-hidden="true"></canvas>
+              <div id="layer-selection-box" class="hidden" aria-hidden="true">
+                <span id="layer-resize-handle"></span>
+              </div>
+            </div>
+            <p class="layer-preview-note">Pratinjau memakai crop tengah. Smart POV diterapkan saat ekspor.</p>
+            <p id="clip-preview-status" role="status"></p>
+            <button type="button" id="retry-clip-preview" class="btn secondary hidden">Coba muat ulang</button>
+            <div id="clip-preview-timeline" class="hidden">
+              <div class="preview-track" aria-hidden="true"></div>
+              <label class="preview-boundary">
+                <span>Awal klip</span>
+                <input type="range" id="clip-preview-start" min="0" step="1" />
+              </label>
+              <label class="preview-boundary">
+                <span>Akhir klip</span>
+                <input type="range" id="clip-preview-end" min="0" step="1" />
+              </label>
+              <button type="button" id="play-clip-range" class="btn secondary">Putar rentang</button>
+            </div>
           </div>
+          <fieldset class="editor-presets editor-layers">
+            <legend>Layer</legend>
+            <div class="settings-row">
+              <button type="button" class="btn secondary" id="add-logo-layer">Tambah logo PNG</button>
+              <input type="file" id="layer-logo-file" accept="image/png,.png" hidden />
+              <button type="button" class="btn secondary" id="add-text-layer">Tambah teks</button>
+            </div>
+            <ol id="layer-list" aria-label="Urutan layer dari belakang ke depan"></ol>
+            <div id="layer-options" class="hidden">
+              <div id="layer-text-fields" class="layer-fields">
+                <label>Teks <textarea id="layer-text" rows="2" maxlength="280"></textarea></label>
+                <label>Warna <input id="layer-color" type="color" /></label>
+              </div>
+              <div class="layer-fields">
+                <label>Posisi X (%) <input id="layer-x" type="number" min="0" max="100" step="1" /></label>
+                <label>Posisi Y (%) <input id="layer-y" type="number" min="0" max="100" step="1" /></label>
+                <label>Ukuran (% lebar video) <input id="layer-size" type="number" min="1" max="100" step="1" /></label>
+              </div>
+              <div class="settings-row">
+                <label><input id="layer-visible" type="checkbox" /> Tampilkan layer</label>
+                <label><input id="layer-timed" type="checkbox" /> Atur waktu tampil</label>
+              </div>
+              <div id="layer-time-fields" class="layer-fields hidden">
+                <label>Mulai (detik dari awal klip) <input id="layer-start" type="number" min="0" step="0.001" /></label>
+                <label>Selesai (detik) <input id="layer-end" type="number" min="0" step="0.001" placeholder="Akhir klip" /></label>
+              </div>
+              <div class="settings-row">
+                <button type="button" class="btn secondary" id="layer-backward">Ke belakang</button>
+                <button type="button" class="btn secondary" id="layer-forward">Ke depan</button>
+                <button type="button" class="btn secondary" id="remove-layer">Hapus layer</button>
+              </div>
+            </div>
+            <p id="layer-status" role="status"></p>
+          </fieldset>
         </div>
+        <fieldset id="layer-timeline" class="editor-presets hidden">
+          <legend>Timeline layer</legend>
+          <label class="layer-scrub">Posisi pemutaran
+            <input type="range" id="layer-playhead" min="0" step="0.001" />
+            <output id="layer-playhead-time"></output>
+          </label>
+          <div id="layer-tracks"></div>
+        </fieldset>
         <div class="row time-row">
           <div class="input-group">
             <label for="candidate-editor-start">Waktu mulai</label>
@@ -174,6 +225,21 @@
             <input id="candidate-editor-end" type="text" placeholder="00:01:10 atau 70" required />
           </div>
         </div>
+        <fieldset class="editor-presets">
+          <legend>Preset ekspor</legend>
+          <div class="input-group">
+            <label for="export-preset">Pilih preset</label>
+            <select id="export-preset"></select>
+          </div>
+          <div class="input-group">
+            <label for="export-preset-name">Nama preset baru</label>
+            <div class="settings-row">
+              <input type="text" id="export-preset-name" maxlength="60" />
+              <button type="button" id="save-export-preset" class="btn secondary">Simpan preset</button>
+            </div>
+          </div>
+          <p id="export-preset-status" role="status"></p>
+        </fieldset>
         <div class="clip-options-grid">
           <div class="card">
             <div class="card-header">
