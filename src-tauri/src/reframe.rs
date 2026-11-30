@@ -1,105 +1,77 @@
 use std::path::Path;
 use tract_onnx::prelude::*;
 
+const YUNET_INPUT_SIZE: u32 = 640;
+const YUNET_STRIDES: [u32; 3] = [8, 16, 32];
+
 pub struct FaceDetector {
     model: SimplePlan<TypedFact, Box<dyn TypedOp>, Graph<TypedFact, Box<dyn TypedOp>>>,
-    input_width: u32,
-    input_height: u32,
 }
 
 impl FaceDetector {
     pub fn new(model_path: &Path) -> Result<Self, String> {
-        let w = 320;
-        let h = 320;
-        
+        let size = YUNET_INPUT_SIZE as usize;
         let model = tract_onnx::onnx()
             .model_for_path(model_path)
-            .map_err(|e| format!("Failed to load ONNX model: {}", e))?
-            .with_input_fact(0, f32::fact(&[1, 3, h, w]).into())
-            .map_err(|e| format!("Failed to set input fact: {}", e))?
+            .map_err(|e| format!("Failed to load ONNX model: {e:#}"))?
+            .with_input_fact(0, f32::fact(&[1, 3, size, size]).into())
+            .map_err(|e| format!("Failed to set input fact: {e:#}"))?
             .into_optimized()
-            .map_err(|e| format!("Failed to optimize model: {}", e))?
+            .map_err(|e| format!("Failed to optimize model: {e:#}"))?
             .into_runnable()
-            .map_err(|e| format!("Failed to compile model: {}", e))?;
-            
-        Ok(Self {
-            model,
-            input_width: w as u32,
-            input_height: h as u32,
-        })
+            .map_err(|e| format!("Failed to compile model: {e:#}"))?;
+
+        Ok(Self { model })
     }
 
-    // Detect the most prominent face. Returns bounding box (x, y, w, h) in original coords
+    // Return the highest-scoring face as (x, y, width, height) in frame coordinates.
     pub fn detect_face(&self, rgb_frame: &[u8], frame_w: u32, frame_h: u32) -> Option<(f32, f32, f32, f32)> {
         let input_tensor = self.prepare_input(rgb_frame, frame_w, frame_h);
-        
-        let outputs = match self.model.run(tvec!(input_tensor.into())) {
-            Ok(out) => out,
-            Err(_) => return None,
-        };
-        
-        if outputs.is_empty() {
-            return None;
-        }
-        
-        // YuNet typically outputs a tensor [1, N, 15] or [N, 15]
-        let output_tensor = &outputs[0];
-        let shape = output_tensor.shape();
-        
-        let data = match output_tensor.to_array_view::<f32>() {
-            Ok(arr) => arr,
-            Err(_) => return None,
-        };
-        
-        let mut best_face: Option<(f32, f32, f32, f32)> = None;
-        let mut best_score = 0.5f32; // Threshold
-        
-        // Handle [1, N, 15] or [N, 15] shapes
-        if shape.len() == 3 && shape[0] == 1 && shape[2] >= 15 {
-            let n_faces = shape[1];
-            for i in 0..n_faces {
-                let x = data[[0, i, 0]];
-                let y = data[[0, i, 1]];
-                let w = data[[0, i, 2]];
-                let h = data[[0, i, 3]];
-                let score = data[[0, i, 14]];
-                
-                if score > best_score {
-                    best_score = score;
-                    // Rescale to original frame size (ONNX input was 320x320)
-                    let rx = (x / self.input_width as f32) * frame_w as f32;
-                    let ry = (y / self.input_height as f32) * frame_h as f32;
-                    let rw = (w / self.input_width as f32) * frame_w as f32;
-                    let rh = (h / self.input_height as f32) * frame_h as f32;
-                    best_face = Some((rx, ry, rw, rh));
-                }
+        let outputs = self.model.run(tvec!(input_tensor.into())).ok()?;
+        let scale_x = frame_w as f32 / YUNET_INPUT_SIZE as f32;
+        let scale_y = frame_h as f32 / YUNET_INPUT_SIZE as f32;
+        let mut best_face = None;
+        let mut best_score = 0.5;
+
+        // YuNet exports classification, objectness, boxes, and landmarks in stride order.
+        let stride_count = YUNET_STRIDES.len();
+        for (head, stride) in YUNET_STRIDES.into_iter().enumerate() {
+            let cols = (YUNET_INPUT_SIZE / stride) as usize;
+            let cells = cols * cols;
+            let classes = outputs.get(head)?.as_slice::<f32>().ok()?;
+            let objects = outputs.get(head + stride_count)?.as_slice::<f32>().ok()?;
+            let boxes = outputs.get(head + 2 * stride_count)?.as_slice::<f32>().ok()?;
+            if classes.len() != cells || objects.len() != cells || boxes.len() != cells * 4 {
+                return None;
             }
-        } else if shape.len() == 2 && shape[1] >= 15 {
-            let n_faces = shape[0];
-            for i in 0..n_faces {
-                let x = data[[i, 0]];
-                let y = data[[i, 1]];
-                let w = data[[i, 2]];
-                let h = data[[i, 3]];
-                let score = data[[i, 14]];
-                
-                if score > best_score {
-                    best_score = score;
-                    let rx = (x / self.input_width as f32) * frame_w as f32;
-                    let ry = (y / self.input_height as f32) * frame_h as f32;
-                    let rw = (w / self.input_width as f32) * frame_w as f32;
-                    let rh = (h / self.input_height as f32) * frame_h as f32;
-                    best_face = Some((rx, ry, rw, rh));
+
+            for (index, bbox) in boxes.chunks_exact(4).enumerate() {
+                let score = (classes[index].clamp(0.0, 1.0) * objects[index].clamp(0.0, 1.0)).sqrt();
+                if !score.is_finite() || score <= best_score {
+                    continue;
                 }
+
+                let stride = stride as f32;
+                let center_x = ((index % cols) as f32 + bbox[0]) * stride;
+                let center_y = ((index / cols) as f32 + bbox[1]) * stride;
+                let width = bbox[2].exp() * stride;
+                let height = bbox[3].exp() * stride;
+                best_face = Some((
+                    (center_x - width / 2.0) * scale_x,
+                    (center_y - height / 2.0) * scale_y,
+                    width * scale_x,
+                    height * scale_y,
+                ));
+                best_score = score;
             }
         }
-        
+
         best_face
     }
 
     fn prepare_input(&self, rgb_frame: &[u8], src_w: u32, src_h: u32) -> Tensor {
-        let dest_w = self.input_width;
-        let dest_h = self.input_height;
+        let dest_w = YUNET_INPUT_SIZE;
+        let dest_h = YUNET_INPUT_SIZE;
         let mut tensor_data = vec![0.0f32; (3 * dest_h * dest_w) as usize];
         
         let scale_x = src_w as f32 / dest_w as f32;
@@ -138,13 +110,7 @@ pub struct POVTracker {
 }
 
 impl POVTracker {
-    pub fn new(frame_w: u32, frame_h: u32, alpha: f32) -> Self {
-        // Target 9:16 vertical crop width (even number)
-        let mut target_w = (frame_h * 9) / 16;
-        if target_w % 2 != 0 {
-            target_w += 1;
-        }
-        
+    pub fn new(frame_w: u32, target_w: u32, alpha: f32) -> Self {
         let default_x = (frame_w as f32 - target_w as f32) / 2.0;
         
         Self {

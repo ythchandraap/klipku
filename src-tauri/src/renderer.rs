@@ -91,18 +91,24 @@ pub async fn render_cropped_video(
     let frame_w = metadata.width;
     let frame_h = metadata.height;
     
-    // We want a 9:16 vertical crop
-    // Let's assume target aspect ratio is 9:16 based on the height
-    let target_w = (frame_h as f32 * 9.0 / 16.0).round() as u32;
-    let target_h = frame_h;
-    let crop_w = if target_w > frame_w { frame_w } else { target_w };
-    let crop_h = target_h;
-    
-    let temp_srt_file = output_path.parent().unwrap_or_else(|| Path::new(".")).join("temp_subs.srt");
-    if let Some(srt) = srt_path {
-        tokio::fs::copy(srt, &temp_srt_file).await.map_err(|e| format!("Failed to prepare SRT file: {}", e))?;
+    // H.264 with yuv420p requires even dimensions.
+    let crop_h = frame_h & !1;
+    let target_w = ((crop_h as f64 * 9.0 / 32.0).round() as u32) * 2;
+    let crop_w = target_w.min(frame_w & !1);
+    if crop_w == 0 || crop_h == 0 {
+        return Err("Video dimensions are too small for a vertical H.264 crop".to_string());
     }
-    
+
+    let subtitle_dir = if let Some(srt) = srt_path {
+        let dir = tempfile::tempdir().map_err(|e| format!("Failed to create subtitle directory: {e}"))?;
+        tokio::fs::copy(srt, dir.path().join("subs.srt"))
+            .await
+            .map_err(|e| format!("Failed to prepare SRT file: {e}"))?;
+        Some(dir)
+    } else {
+        None
+    };
+
     // Convert hex #RRGGBB to ASS format &H00BBGGRR&
     let b = if subtitle_color.len() >= 7 { &subtitle_color[5..7] } else { "00" };
     let g = if subtitle_color.len() >= 5 { &subtitle_color[3..5] } else { "00" };
@@ -114,11 +120,10 @@ pub async fn render_cropped_video(
     let or = if subtitle_outline_color.len() >= 3 { &subtitle_outline_color[1..3] } else { "00" };
     let ass_outline = format!("&H00{}{}{}&", ob, og, or);
     
-    let relative_srt_path = "temp_subs.srt";
-    let filter_arg = if srt_path.is_some() {
+    let filter_arg = if subtitle_dir.is_some() {
         format!(
-            "subtitles={}:force_style='Fontname={},Fontsize={},PrimaryColour={},OutlineColour={},Outline=2,Shadow=1,MarginV={}'",
-            relative_srt_path, subtitle_font, subtitle_size, ass_color, ass_outline, subtitle_margin_v
+            "subtitles=subs.srt:force_style='Fontname={},Fontsize={},PrimaryColour={},OutlineColour={},Outline=2,Shadow=1,MarginV={}'",
+            subtitle_font, subtitle_size, ass_color, ass_outline, subtitle_margin_v
         )
     } else {
         String::new()
@@ -164,6 +169,9 @@ pub async fn render_cropped_video(
         cmd.args(&metadata_args);
         cmd.arg(&output_path.to_string_lossy().to_string());
         
+        if let Some(dir) = &subtitle_dir {
+            cmd.current_dir(dir.path());
+        }
         cmd.stdout(Stdio::null());
         cmd.stderr(Stdio::null());
         
@@ -176,7 +184,7 @@ pub async fn render_cropped_video(
     } else {
         // POV PATH: Slow rawvideo decoding and face tracking
         let detector = FaceDetector::new(detector_model_path)?;
-        let mut tracker = POVTracker::new(frame_w, frame_h, alpha);
+        let mut tracker = POVTracker::new(frame_w, crop_w, alpha);
         
         let mut reader_cmd = Command::new(ffmpeg_path);
         reader_cmd.args(&[
@@ -226,6 +234,9 @@ pub async fn render_cropped_video(
         writer_args.push(output_path.to_string_lossy().to_string());
         
         writer_cmd.args(&writer_args);
+        if let Some(dir) = &subtitle_dir {
+            writer_cmd.current_dir(dir.path());
+        }
         writer_cmd.stdin(Stdio::piped());
         writer_cmd.stdout(Stdio::null());
         writer_cmd.stderr(Stdio::null());
@@ -236,6 +247,7 @@ pub async fn render_cropped_video(
         let frame_size = (frame_w * frame_h * 3) as usize;
         let mut buffer = vec![0u8; frame_size];
         let mut frame_count: u64 = 0;
+        let mut face_box = None;
         
         let total_frames_val = metadata.total_frames.unwrap_or(100);
         
@@ -246,11 +258,9 @@ pub async fn render_cropped_video(
             
             frame_count += 1;
             
-            let face_box = if frame_count % 3 == 0 || frame_count == 1 {
-                detector.detect_face(&buffer, frame_w, frame_h)
-            } else {
-                None
-            };
+            if frame_count % 3 == 0 || frame_count == 1 {
+                face_box = detector.detect_face(&buffer, frame_w, frame_h);
+            }
             
             let crop_x = tracker.update(face_box, frame_w);
             
@@ -273,12 +283,11 @@ pub async fn render_cropped_video(
         drop(stdin_pipe);
         drop(stdout_pipe);
         let _ = reader_child.wait().await;
-        let _ = writer_child.wait().await;
+        let status = writer_child.wait().await.map_err(|e| format!("Failed to wait for FFmpeg: {e}"))?;
+        if !status.success() {
+            return Err(format!("FFmpeg Smart POV export failed ({status})"));
+        }
     }
-    
-    if temp_srt_file.exists() {
-        let _ = tokio::fs::remove_file(&temp_srt_file).await;
-    }
-    
+
     Ok(())
 }

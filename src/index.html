@@ -33,6 +33,7 @@
         </div>
       </div>
       <div class="header-status">
+        <button type="button" id="open-settings" class="btn secondary" aria-haspopup="dialog">Pengaturan</button>
         <span id="status-badge" class="badge warning">Mengecek Sistem...</span>
       </div>
     </header>
@@ -100,140 +101,106 @@
 
     <!-- 3. MAIN INTERFACE (Clipper Form) -->
     <main id="main-section" class="main-layout hidden">
-      <!-- Panel Kiri: Input Form -->
-      <section class="panel-left">
-        <div class="card">
-          <div class="card-header">
-            <h2>1. Sumber Video</h2>
-          </div>
-          <div class="input-group">
-            <label for="yt-url">YouTube URL</label>
-            <input type="text" id="yt-url" placeholder="https://www.youtube.com/watch?v=..." />
-          </div>
+      <form id="video-source-form" class="card">
+        <div class="card-header"><h2>Sumber Video</h2></div>
+        <div class="input-group">
+          <label for="yt-url">YouTube URL</label>
+          <input type="url" id="yt-url" placeholder="https://www.youtube.com/watch?v=..." required />
+        </div>
+        <div class="settings-row">
+          <button type="submit" id="find-candidates" class="btn primary">Cari kandidat</button>
+        </div>
+        <p id="candidate-status" role="status"></p>
+      </form>
 
-          <div class="row time-row">
-            <div class="input-group">
-              <label for="time-start">Waktu Mulai</label>
-              <input type="text" id="time-start" placeholder="00:00:10 atau 10" value="00:00:10" />
-            </div>
-            <div class="input-group">
-              <label for="time-end">Waktu Selesai</label>
-              <input type="text" id="time-end" placeholder="00:01:10 atau 70" value="00:01:10" />
-            </div>
+      <div id="clip-workspace" class="main-layout hidden">
+        <div class="card">
+          <div class="settings-heading">
+            <h2>Klip video</h2>
+            <button type="button" id="change-video" class="btn secondary">Ganti video</button>
           </div>
+          <p id="clip-workspace-status" role="status"></p>
+          <ol id="candidate-list" class="hidden"></ol>
+          <div class="settings-row">
+            <button type="button" id="retry-analysis" class="btn secondary hidden">Coba lagi</button>
+            <button type="button" id="add-manual-clip" class="btn secondary">Tambah rentang manual</button>
+            <button type="button" id="export-candidates" class="btn primary hidden">Ekspor semua klip</button>
+          </div>
+          <p id="candidate-export-status" role="status"></p>
         </div>
 
-        <div class="card">
-          <div class="card-header">
-            <h2>2. Metadata & Ekspor</h2>
+        <div class="clip-options-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2>Pengaturan Subtitle (Visual)</h2>
+            </div>
+            <div class="row time-row" style="margin-top: 10px;">
+              <div class="input-group">
+                <label for="sub-color">Warna Teks</label>
+                <input type="color" id="sub-color" value="#ffff00" style="height: 40px; cursor: pointer; padding: 2px;" />
+              </div>
+              <div class="input-group">
+                <label for="sub-size">Ukuran Font</label>
+                <input type="number" id="sub-size" value="24" min="10" max="72" />
+              </div>
+            </div>
+            <div class="row time-row" style="margin-top: 10px;">
+              <div class="input-group" style="flex: 2;">
+                <label for="sub-font">Jenis Font (Font Family)</label>
+                <select id="sub-font">
+                  <option value="Arial">Arial (Standard)</option>
+                  <option value="Impact">Impact (Bold Meme)</option>
+                  <option value="Comic Sans MS">Comic Sans MS</option>
+                  <option value="Trebuchet MS">Trebuchet MS</option>
+                  <option value="Verdana">Verdana</option>
+                  <option value="Courier New">Courier New (Typewriter)</option>
+                </select>
+              </div>
+            </div>
+            <div class="row time-row" style="margin-top: 10px;">
+              <div class="input-group">
+                <label for="sub-outline-color">Warna Garis Tepi</label>
+                <input type="color" id="sub-outline-color" value="#000000"
+                  style="height: 40px; cursor: pointer; padding: 2px;" />
+              </div>
+              <div class="input-group">
+                <label for="sub-margin-v">Posisi Y (Margin Bawah)</label>
+                <input type="number" id="sub-margin-v" value="50" min="0" max="500" />
+              </div>
+            </div>
           </div>
-          <div class="input-group">
-            <label for="channel-name">Nama Pemilik Channel (Metadata Copyright)</label>
-            <input type="text" id="channel-name" placeholder="Opsional (Misal: KlipKu Channel)" />
-          </div>
-          <div class="input-group file-picker-group" style="margin-top: 10px;">
-            <input type="text" id="save-path" readonly placeholder="Pilih folder tujuan ekspor..." />
-            <button id="btn-browse" class="btn secondary">Pilih</button>
-          </div>
-        </div>
 
-        <div class="card">
-          <div class="card-header">
-            <h2>3. Pengaturan Transkripsi</h2>
-          </div>
+          <div class="card">
+            <div class="card-header">
+              <h2>Pengaturan Smart POV (Auto Crop)</h2>
+            </div>
+            <div class="toggle-group">
+              <div class="toggle-info">
+                <h3>Deteksi Wajah Aktif</h3>
+                <p>Mengikuti wajah pembicara utama secara dinamis.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="pov-tracking" checked />
+                <span class="slider round"></span>
+              </label>
+            </div>
 
-          <div class="tabs">
-            <button class="tab-btn active" data-tab="local">Offline (Lokal)</button>
-            <button class="tab-btn" data-tab="cloud">Online (Cloud API)</button>
-          </div>
-
-          <!-- Tab Content: Lokal -->
-          <div id="tab-local" class="tab-content active">
-            <p class="tab-note">Menggunakan model Whisper Tiny yang berjalan 100% offline pada CPU/GPU Anda. Sangat aman
-              bagi privasi.</p>
-          </div>
-
-          <!-- Tab Content: Cloud -->
-          <div id="tab-cloud" class="tab-content">
-            <p class="tab-note">Menggunakan API Cloud Groq (Whisper Large V3). Sangat cepat dan akurat, tidak
-              menggunakan CPU lokal.</p>
             <div class="input-group">
-              <label for="api-key">Groq API Key</label>
-              <input type="password" id="api-key" placeholder="gsk_..." />
+              <div class="slider-label">
+                <span>Transisi Kamera (Smooth Panning)</span>
+                <span id="pan-val">Halus (0.05)</span>
+              </div>
+              <input type="range" id="pan-speed" min="1" max="20" value="5" class="range-slider" />
             </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Panel Kanan: Smart POV & Action -->
-      <section class="panel-right">
-        <div class="card">
-          <div class="card-header">
-            <h2>4. Pengaturan Subtitle (Visual)</h2>
-          </div>
-          <div class="row time-row" style="margin-top: 10px;">
-            <div class="input-group">
-              <label for="sub-color">Warna Teks</label>
-              <input type="color" id="sub-color" value="#ffff00" style="height: 40px; cursor: pointer; padding: 2px;" />
-            </div>
-            <div class="input-group">
-              <label for="sub-size">Ukuran Font</label>
-              <input type="number" id="sub-size" value="24" min="10" max="72" />
-            </div>
-          </div>
-          <div class="row time-row" style="margin-top: 10px;">
-            <div class="input-group" style="flex: 2;">
-              <label for="sub-font">Jenis Font (Font Family)</label>
-              <select id="sub-font">
-                <option value="Arial">Arial (Standard)</option>
-                <option value="Impact">Impact (Bold Meme)</option>
-                <option value="Comic Sans MS">Comic Sans MS</option>
-                <option value="Trebuchet MS">Trebuchet MS</option>
-                <option value="Verdana">Verdana</option>
-                <option value="Courier New">Courier New (Typewriter)</option>
-              </select>
-            </div>
-          </div>
-          <div class="row time-row" style="margin-top: 10px;">
-            <div class="input-group">
-              <label for="sub-outline-color">Warna Garis Tepi</label>
-              <input type="color" id="sub-outline-color" value="#000000"
-                style="height: 40px; cursor: pointer; padding: 2px;" />
-            </div>
-            <div class="input-group">
-              <label for="sub-margin-v">Posisi Y (Margin Bawah)</label>
-              <input type="number" id="sub-margin-v" value="50" min="0" max="500" />
-            </div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2>5. Pengaturan Smart POV (Auto Crop)</h2>
-          </div>
-          <div class="toggle-group">
-            <div class="toggle-info">
-              <h3>Deteksi Wajah Aktif</h3>
-              <p>Mengikuti wajah pembicara utama secara dinamis.</p>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="pov-tracking" checked />
-              <span class="slider round"></span>
-            </label>
-          </div>
-
-          <div class="input-group">
-            <div class="slider-label">
-              <span>Transisi Kamera (Smooth Panning)</span>
-              <span id="pan-val">Halus (0.05)</span>
-            </div>
-            <input type="range" id="pan-speed" min="1" max="20" value="5" class="range-slider" />
           </div>
         </div>
 
         <!-- CTA Box -->
         <div class="cta-box card">
-          <button id="btn-clip" class="btn primary btn-large btn-glow">⚡ Mulai Clipper</button>
+          <div class="input-group">
+            <label for="export-channel-switcher">Channel untuk ekspor</label>
+            <select id="export-channel-switcher"></select>
+          </div>
         </div>
 
         <!-- 4. PROGRESS PROCESSOR (Saat Kliping Berjalan) -->
@@ -268,8 +235,91 @@
             <pre id="log-text">Inisialisasi sistem KlipKu...</pre>
           </div>
         </div>
-      </section>
+      </div>
     </main>
+    <dialog id="candidate-editor" aria-labelledby="candidate-editor-title">
+      <div class="settings-heading">
+        <h2 id="candidate-editor-title">Detail kandidat</h2>
+        <form method="dialog"><button class="btn secondary">Tutup</button></form>
+      </div>
+      <p id="candidate-editor-reason"></p>
+      <p id="candidate-editor-suggestion"></p>
+      <form id="candidate-editor-form">
+        <div class="row time-row">
+          <div class="input-group">
+            <label for="candidate-editor-start">Waktu mulai</label>
+            <input id="candidate-editor-start" type="text" placeholder="00:00:10 atau 10" required />
+          </div>
+          <div class="input-group">
+            <label for="candidate-editor-end">Waktu selesai</label>
+            <input id="candidate-editor-end" type="text" placeholder="00:01:10 atau 70" required />
+          </div>
+        </div>
+        <p id="candidate-editor-status" role="status"></p>
+        <div class="settings-row">
+          <button type="submit" class="btn secondary">Simpan rentang</button>
+          <button type="button" id="reassess-candidate" class="btn secondary">Nilai ulang</button>
+          <button type="button" id="export-editor-candidate" class="btn primary">Ekspor klip ini</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <div class="settings-heading">
+        <h2 id="settings-title">Pengaturan</h2>
+        <form method="dialog"><button class="btn secondary">Tutup</button></form>
+      </div>
+        <div class="card">
+          <div class="card-header">
+            <h2>Metadata &amp; Ekspor</h2>
+          </div>
+          <div class="input-group">
+            <label for="channel-switcher">Channel aktif</label>
+            <div class="settings-row">
+              <select id="channel-switcher"></select>
+              <button type="button" id="remove-channel" class="btn secondary">Hapus channel</button>
+            </div>
+          </div>
+          <form id="add-channel-form" class="input-group">
+            <label for="channel-name">Nama pemilik channel baru</label>
+            <div class="settings-row">
+              <input type="text" id="channel-name" required />
+              <button type="submit" class="btn secondary">Tambah</button>
+            </div>
+          </form>
+          <label for="save-path">Folder tujuan ekspor</label>
+          <div class="input-group file-picker-group" style="margin-top: 10px;">
+            <input type="text" id="save-path" readonly placeholder="Pilih folder tujuan ekspor..." />
+            <button id="btn-browse" class="btn secondary">Pilih</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Transkripsi</h2>
+          </div>
+
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="local">Offline (Lokal)</button>
+            <button class="tab-btn" data-tab="cloud">Online (Cloud API)</button>
+          </div>
+
+          <!-- Tab Content: Lokal -->
+          <div id="tab-local" class="tab-content active">
+            <p class="tab-note">Menggunakan model Whisper Tiny yang berjalan 100% offline pada CPU/GPU Anda. Sangat aman
+              bagi privasi.</p>
+          </div>
+
+          <!-- Tab Content: Cloud -->
+          <div id="tab-cloud" class="tab-content">
+            <p class="tab-note">Menggunakan API Cloud Groq (Whisper Large V3). Sangat cepat dan akurat, tidak
+              menggunakan CPU lokal.</p>
+            <div class="input-group">
+              <label for="api-key">Groq API Key</label>
+              <input type="password" id="api-key" placeholder="gsk_..." />
+            </div>
+          </div>
+        </div>
+    </dialog>
   </div>
 </body>
 

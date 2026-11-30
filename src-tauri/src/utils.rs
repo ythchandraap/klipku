@@ -3,16 +3,16 @@ use std::process::Command;
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt;
 use futures_util::StreamExt;
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use tauri::Manager;
 
-pub fn get_bin_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn get_bin_dir(app: &AppHandle<impl Runtime>) -> Result<PathBuf, String> {
     let app_dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
     let bin_dir = app_dir.join("bin");
     Ok(bin_dir)
 }
 
-pub fn get_models_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn get_models_dir(app: &AppHandle<impl Runtime>) -> Result<PathBuf, String> {
     let app_dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
     let models_dir = app_dir.join("models");
     Ok(models_dir)
@@ -33,7 +33,7 @@ pub fn is_cmd_in_path(cmd: &str) -> bool {
 }
 
 // Get path to executable, checking local bin folder first, then system PATH
-pub fn get_tool_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+pub fn get_tool_path(app: &AppHandle<impl Runtime>, name: &str) -> Result<PathBuf, String> {
     let bin_dir = get_bin_dir(app)?;
     let exe_name = if cfg!(target_os = "windows") {
         format!("{}.exe", name)

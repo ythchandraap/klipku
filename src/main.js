@@ -1,7 +1,21 @@
+import { initCandidateReview } from "./candidate-review.js";
+
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 let currentTab = "local";
+
+const EXPORT_CHANNEL_KEY = "klipku.export.channelName";
+const EXPORT_CHANNELS_KEY = "klipku.export.channels";
+const EXPORT_FOLDER_KEY = "klipku.export.folder";
+
+function saveExportPreference(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch (error) {
+    console.warn("Pengaturan ekspor tidak bisa disimpan:", error);
+  }
+}
 
 // Status helpers
 const ICONS = {
@@ -12,8 +26,8 @@ const ICONS = {
 // DOM Elements
 let statusBadge, setupSection, mainSection;
 let btnInstallTools, installProgressContainer, installTaskName, installTaskPct, installBar, installMsg;
-let ytUrl, timeStart, timeEnd, savePath, apiKey, btnBrowse, btnClip;
-let povTracking, panSpeed, panVal, subColor, subSize, subFont, subOutlineColor, subMarginV, channelName;
+let ytUrl, savePath, apiKey, btnBrowse;
+let povTracking, panSpeed, panVal, subColor, subSize, subFont, subOutlineColor, subMarginV, channelSwitcher, settingsDialog;
 let clipperProgressContainer, clipperBar, clipperTaskPct, clipperTaskName, logText;
 
 // Steps indicators
@@ -115,121 +129,108 @@ function resetClipperProgress() {
   line2.classList.remove("active");
 }
 
-async function startClipperProcess() {
+let exportInProgress = false;
+let exportSequence = 0;
+
+async function exportClips(clips, { onResult = () => {} } = {}) {
+  if (exportInProgress) return false;
   const url = ytUrl.value.trim();
-  const start = timeStart.value.trim();
-  const end = timeEnd.value.trim();
   const path = savePath.value.trim();
   const key = apiKey.value.trim();
-  const cName = channelName.value.trim();
-  const isPov = povTracking.checked;
-  const rawPan = parseFloat(panSpeed.value);
-  const alpha = rawPan / 100; // e.g. 5 / 100 = 0.05
-  const sColor = subColor.value;
-  const sSize = parseInt(subSize.value) || 24;
-  const sFont = subFont.value || "Arial";
-  const sOutlineColor = subOutlineColor.value;
-  const sMarginV = parseInt(subMarginV.value) || 50;
-  
-  // Validation
-  if (!url) {
-    alert("Masukkan URL YouTube terlebih dahulu!");
-    return;
+  const mode = currentTab;
+  if (!url || clips.some(({ start, end }) => !start || !end)) {
+    alert("Masukkan URL YouTube dan tentukan rentang klip.");
+    return false;
   }
-  if (!start || !end) {
-    alert("Tentukan rentang waktu potongan video!");
-    return;
+  if (!path || (mode === "cloud" && !key)) {
+    settingsDialog.showModal();
+    (path ? apiKey : btnBrowse).focus();
+    return false;
   }
-  if (!path) {
-    alert("Pilih folder tujuan hasil ekspor!");
-    return;
-  }
-  if (currentTab === "cloud" && !key) {
-    alert("Masukkan Groq API Key untuk transkripsi Cloud!");
-    return;
-  }
-  
-  btnClip.disabled = true;
+
+  const options = {
+    url,
+    apiType: mode,
+    apiKey: mode === "cloud" ? key : null,
+    apiModel: mode === "cloud" ? "whisper-large-v3-turbo" : null,
+    subtitleColor: subColor.value,
+    subtitleSize: parseInt(subSize.value) || 24,
+    subtitleFont: subFont.value || "Arial",
+    subtitleOutlineColor: subOutlineColor.value,
+    subtitleMarginV: parseInt(subMarginV.value) || 50,
+    isPov: povTracking.checked,
+    alpha: parseFloat(panSpeed.value) / 100,
+    channelName: channelSwitcher.value
+  };
+  exportInProgress = true;
   clipperProgressContainer.classList.remove("hidden");
-  resetClipperProgress();
-  
-  // Listen for progress updates
-  const unlisten = await listen("clipper-progress", (event) => {
-    const payload = event.payload;
-    
-    appendLog(`[${payload.task.toUpperCase()}] ${payload.message}`);
-    
-    let displayPct = payload.progress;
-    
-    // Step state machine based on task type
-    if (payload.task === "download") {
-      clipperTaskName.textContent = "Mengunduh Video YouTube...";
-      stepDl.classList.add("active");
-      
-      // Parse real yt-dlp percentage if available
-      const dlMatch = payload.message.match(/\[download\]\s+([\d\.]+)%/);
-      if (dlMatch && dlMatch[1]) {
-        displayPct = parseFloat(dlMatch[1]);
-      }
-    } else if (payload.task === "transcribe") {
-      clipperTaskName.textContent = "Membuat Subtitel Otomatis...";
-      stepDl.classList.add("active");
-      line1.classList.add("active");
-      stepStt.classList.add("active");
-    } else if (payload.task === "render") {
-      clipperTaskName.textContent = "Memproses Reframing (Smart POV)...";
-      stepDl.classList.add("active");
-      line1.classList.add("active");
-      stepStt.classList.add("active");
-      line2.classList.add("active");
-      stepCrop.classList.add("active");
-    } else if (payload.task === "done") {
-      clipperTaskName.textContent = "Klip Sukses Dibuat!";
-      displayPct = 100;
-      btnClip.disabled = false;
-      unlisten();
-      setTimeout(() => {
-        alert(`Klip video berhasil disimpan ke:\n${payload.message}`);
-      }, 500);
-    } else if (payload.task === "error") {
-      clipperTaskName.textContent = "Terjadi Kesalahan";
-      btnClip.disabled = false;
-      unlisten();
-      alert("Error: " + payload.message);
-    }
-    
-    // Apply final calculated progress
-    clipperBar.style.width = `${displayPct}%`;
-    clipperTaskPct.textContent = `${Math.round(displayPct)}%`;
-  });
-  
-  // Format target output filename
-  // Save as klipku_clip_TIMESTAMP.mp4 inside the selected folder
-  const timestamp = Math.floor(Date.now() / 1000);
-  const outPath = `${path}\\klipku_clip_${timestamp}.mp4`;
-  
+  const batchId = `${Date.now()}_${++exportSequence}`;
+  let unlisten;
+  let completed = 0;
   try {
-    await invoke("start_clipper", {
-      url,
-      startTime: start,
-      endTime: end,
-      apiType: currentTab,
-      apiKey: currentTab === "cloud" ? key : null,
-      apiModel: currentTab === "cloud" ? "whisper-large-v3-turbo" : null,
-      savePath: outPath,
-      subtitleColor: sColor,
-      subtitleSize: sSize,
-      subtitleFont: sFont,
-      subtitleOutlineColor: sOutlineColor,
-      subtitleMarginV: sMarginV,
-      isPov: isPov,
-      alpha: alpha,
-      channelName: cName
+    unlisten = await listen("clipper-progress", event => {
+      const payload = event.payload;
+    
+      appendLog(`[${payload.task.toUpperCase()}] ${payload.message}`);
+    
+      let displayPct = payload.progress;
+    
+      // Step state machine based on task type
+      if (payload.task === "download") {
+        clipperTaskName.textContent = "Mengunduh Video YouTube...";
+        stepDl.classList.add("active");
+      
+        // Parse real yt-dlp percentage if available
+        const dlMatch = payload.message.match(/\[download\]\s+([\d\.]+)%/);
+        if (dlMatch && dlMatch[1]) {
+          displayPct = parseFloat(dlMatch[1]);
+        }
+      } else if (payload.task === "transcribe") {
+        clipperTaskName.textContent = "Membuat Subtitel Otomatis...";
+        stepDl.classList.add("active");
+        line1.classList.add("active");
+        stepStt.classList.add("active");
+      } else if (payload.task === "render") {
+        clipperTaskName.textContent = "Memproses Reframing (Smart POV)...";
+        stepDl.classList.add("active");
+        line1.classList.add("active");
+        stepStt.classList.add("active");
+        line2.classList.add("active");
+        stepCrop.classList.add("active");
+      } else if (payload.task === "done") {
+        displayPct = 100;
+      }
+      clipperBar.style.width = `${displayPct}%`;
+      clipperTaskPct.textContent = `${Math.round(displayPct)}%`;
     });
-  } catch (err) {
-    appendLog(`[ERROR] Gagal menjalankan clipper: ${err}`);
-    clipperTaskName.textContent = "Gagal memproses";
-    btnClip.disabled = false;
+    for (const [index, clip] of clips.entries()) {
+      resetClipperProgress();
+      clipperTaskName.textContent = `Mengekspor klip ${index + 1} dari ${clips.length}…`;
+      const suffix = clip.number ? `_kandidat-${clip.number}` : "";
+      try {
+        const savePath = await window.__TAURI__.path.join(path, `klipku_clip_${batchId}${suffix}.mp4`);
+        const savedPath = await invoke("start_clipper", {
+          ...options, startTime: clip.start, endTime: clip.end, savePath
+        });
+        completed += 1;
+        onResult(clip, { path: savedPath || savePath });
+        appendLog(`[DONE] ${savedPath || savePath}`);
+      } catch (error) {
+        onResult(clip, { error: String(error) });
+        appendLog(`[ERROR] Klip ${clip.number ?? index + 1}: ${error}`);
+      }
+    }
+    clipperTaskName.textContent = completed === clips.length
+      ? `${completed} klip berhasil diekspor`
+      : `${completed} dari ${clips.length} klip berhasil diekspor`;
+    return true;
+  } catch (error) {
+    clipperTaskName.textContent = "Gagal memulai ekspor";
+    appendLog(`[ERROR] ${error}`);
+    return false;
+  } finally {
+    unlisten?.();
+    exportInProgress = false;
   }
 }
 
@@ -254,14 +255,75 @@ window.addEventListener("DOMContentLoaded", () => {
   installMsg = document.getElementById("install-msg");
   
   ytUrl = document.getElementById("yt-url");
-  timeStart = document.getElementById("time-start");
-  timeEnd = document.getElementById("time-end");
   savePath = document.getElementById("save-path");
+  initCandidateReview({ ytUrl, invoke, listen, exportClips });
   apiKey = document.getElementById("api-key");
   btnBrowse = document.getElementById("btn-browse");
-  btnClip = document.getElementById("btn-clip");
-  channelName = document.getElementById("channel-name");
-  
+  settingsDialog = document.getElementById("settings-dialog");
+  document.getElementById("open-settings").addEventListener("click", () => settingsDialog.showModal());
+  channelSwitcher = document.getElementById("export-channel-switcher");
+  const settingsChannelSwitcher = document.getElementById("channel-switcher");
+  const channelSwitchers = [channelSwitcher, settingsChannelSwitcher];
+  const channelName = document.getElementById("channel-name");
+  const removeChannel = document.getElementById("remove-channel");
+  let channels = [];
+  let activeChannel = "";
+  try {
+    savePath.value = window.localStorage.getItem(EXPORT_FOLDER_KEY) ?? "";
+    activeChannel = window.localStorage.getItem(EXPORT_CHANNEL_KEY) ?? "";
+    const stored = JSON.parse(window.localStorage.getItem(EXPORT_CHANNELS_KEY) ?? "null");
+    channels = Array.isArray(stored)
+      ? [...new Set(stored.filter(name => typeof name === "string" && name.trim()))]
+      : activeChannel ? [activeChannel] : [];
+  } catch (error) {
+    console.warn("Pengaturan ekspor tidak bisa dimuat:", error);
+  }
+
+  function renderChannelSwitchers() {
+    for (const switcher of channelSwitchers) {
+      switcher.replaceChildren();
+      for (const name of ["", ...channels]) {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name || "Tanpa metadata channel";
+        switcher.append(option);
+      }
+      switcher.value = activeChannel;
+    }
+    removeChannel.disabled = !activeChannel;
+  }
+
+  function saveChannels() {
+    saveExportPreference(EXPORT_CHANNELS_KEY, JSON.stringify(channels));
+    saveExportPreference(EXPORT_CHANNEL_KEY, activeChannel);
+    renderChannelSwitchers();
+  }
+
+  if (!channels.includes(activeChannel)) activeChannel = "";
+  renderChannelSwitchers();
+  for (const switcher of channelSwitchers) {
+    switcher.addEventListener("change", () => {
+      activeChannel = switcher.value;
+      saveChannels();
+    });
+  }
+  document.getElementById("add-channel-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const name = channelName.value.trim();
+    if (!name) return;
+    if (!channels.includes(name)) channels.push(name);
+    activeChannel = name;
+    saveChannels();
+    channelName.value = "";
+    settingsChannelSwitcher.focus();
+  });
+  removeChannel.addEventListener("click", () => {
+    channels = channels.filter(name => name !== activeChannel);
+    activeChannel = "";
+    saveChannels();
+    settingsChannelSwitcher.focus();
+  });
+
   povTracking = document.getElementById("pov-tracking");
   panSpeed = document.getElementById("pan-speed");
   panVal = document.getElementById("pan-val");
@@ -309,13 +371,13 @@ window.addEventListener("DOMContentLoaded", () => {
     try {
       const folder = await invoke("select_folder");
       savePath.value = folder;
+      saveExportPreference(EXPORT_FOLDER_KEY, folder);
     } catch (err) {
       console.log("Folder browser canceled", err);
     }
   });
 
   // Clipper Execution
-  btnClip.addEventListener("click", startClipperProcess);
 
   // Install tools triggers
   btnInstallTools.addEventListener("click", installDependencies);

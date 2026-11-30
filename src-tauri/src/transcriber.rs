@@ -45,6 +45,7 @@ pub async fn transcribe_local(
     srt_out_path: &Path,
     whisper_cli_path: &Path,
     model_path: &Path,
+    language: Option<&str>,
 ) -> Result<(), String> {
     // whisper.cpp CLI outputs srt by passing `-osrt` and `-of <base_name>`
     // The output file path will be <base_name>.srt
@@ -64,6 +65,10 @@ pub async fn transcribe_local(
         "-of",
         &srt_base.to_string_lossy(),
     ]);
+
+    if let Some(language) = language {
+        cmd.args(["-l", language]);
+    }
 
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::null());

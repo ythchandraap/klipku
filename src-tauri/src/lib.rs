@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use serde::{Serialize, Deserialize};
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_dialog::DialogExt;
 use tokio::fs;
 
 mod utils;
@@ -8,6 +9,10 @@ mod downloader;
 mod transcriber;
 mod reframe;
 mod renderer;
+mod clip_analysis;
+mod clip_transcript;
+
+use clip_analysis::{analyze_clip_candidates, reassess_clip_candidate};
 
 #[derive(Serialize, Deserialize, Clone)]
 struct ProgressPayload {
@@ -331,7 +336,7 @@ async fn start_clipper(
         if !whisper_model.exists() {
             return Err("Model Whisper Tiny belum diunduh.".to_string());
         }
-        transcriber::transcribe_local(&audio_path, &srt_path, &whisper_cli_path, &whisper_model).await?;
+        transcriber::transcribe_local(&audio_path, &srt_path, &whisper_cli_path, &whisper_model, None).await?;
     }
     
     app.emit("clipper-progress", ProgressPayload {
@@ -385,34 +390,28 @@ async fn start_clipper(
 }
 
 #[tauri::command]
-async fn select_folder() -> Result<String, String> {
-    let output = tokio::process::Command::new("powershell")
-        .args(&[
-            "-NoProfile",
-            "-Command",
-            "Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description = 'Pilih Folder Tujuan Ekspor'; if ($dialog.ShowDialog() -eq 'OK') { $dialog.SelectedPath } else { '' }"
-        ])
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
-    
-    let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if path_str.is_empty() {
-        Err("Pemilihan folder dibatalkan".to_string())
-    } else {
-        Ok(path_str)
-    }
+async fn select_folder(app: AppHandle) -> Result<String, String> {
+    app.dialog()
+        .file()
+        .set_title("Pilih Folder Tujuan Ekspor")
+        .blocking_pick_folder()
+        .map(|folder| folder.to_string())
+        .ok_or_else(|| "Pemilihan folder dibatalkan".to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(clip_analysis::ClipAnalysis::default())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             check_status,
             install_tools,
             start_clipper,
-            select_folder
+            select_folder,
+            analyze_clip_candidates,
+            reassess_clip_candidate
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
