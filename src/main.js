@@ -263,7 +263,9 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("open-settings").addEventListener("click", () => settingsDialog.showModal());
   channelSwitcher = document.getElementById("export-channel-switcher");
   const settingsChannelSwitcher = document.getElementById("channel-switcher");
-  const channelSwitchers = [channelSwitcher, settingsChannelSwitcher];
+  const channelSwitchers = [
+    document.getElementById("header-channel-switcher"), channelSwitcher, settingsChannelSwitcher
+  ];
   const channelName = document.getElementById("channel-name");
   const removeChannel = document.getElementById("remove-channel");
   let channels = [];

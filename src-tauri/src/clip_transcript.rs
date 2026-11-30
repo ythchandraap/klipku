@@ -110,7 +110,11 @@ fn parse_subtitles(source: &str, duration_ms: u64) -> Vec<Cue> {
     distinct
 }
 
-async fn youtube_command(yt_dlp: &Path, url: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) async fn youtube_command(
+    yt_dlp: &Path,
+    url: &str,
+    args: &[&str],
+) -> Result<Vec<u8>, String> {
     let result = Command::new(yt_dlp)
         .args([
             "--ignore-config",
@@ -173,6 +177,29 @@ pub fn youtube_url(url: &str) -> Result<String, String> {
         })
         .ok_or("Masukkan URL video YouTube yang valid.")?;
     Ok(format!("https://www.youtube.com/watch?v={id}"))
+}
+
+#[tauri::command]
+pub(crate) async fn youtube_video_title(url: String) -> Result<String, String> {
+    let url = youtube_url(&url)?;
+    let response = reqwest::Client::new()
+        .get("https://www.youtube.com/oembed")
+        .query(&[("url", url.as_str()), ("format", "json")])
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| "Judul video tidak tersedia.")?;
+    let metadata: Value = response
+        .json()
+        .await
+        .map_err(|_| "Metadata video tidak bisa dibaca.")?;
+    metadata["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "Judul video tidak tersedia.".into())
 }
 
 fn track_language<'a>(tracks: &'a Value, source_language: &str) -> Option<&'a str> {

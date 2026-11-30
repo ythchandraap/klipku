@@ -31,6 +31,10 @@
           <h1>KlipKu</h1>
           <p>Smart Video Clipper</p>
         </div>
+        <div class="header-channel">
+          <label for="header-channel-switcher">Channel</label>
+          <select id="header-channel-switcher"></select>
+        </div>
       </div>
       <div class="header-status">
         <button type="button" id="open-settings" class="btn secondary" aria-haspopup="dialog">Pengaturan</button>
@@ -113,6 +117,11 @@
         <p id="candidate-status" role="status"></p>
       </form>
 
+      <section id="saved-projects" class="card hidden" aria-labelledby="saved-projects-title">
+        <div class="card-header"><h2 id="saved-projects-title">Proyek tersimpan</h2></div>
+        <ul id="saved-project-list"></ul>
+      </section>
+
       <div id="clip-workspace" class="main-layout hidden">
         <div class="card">
           <div class="settings-heading">
@@ -128,7 +137,43 @@
           </div>
           <p id="candidate-export-status" role="status"></p>
         </div>
-
+      </div>
+    </main>
+    <dialog id="candidate-editor" aria-labelledby="candidate-editor-title">
+      <div class="settings-heading">
+        <h2 id="candidate-editor-title">Detail kandidat</h2>
+        <form method="dialog"><button class="btn secondary">Tutup</button></form>
+      </div>
+      <p id="candidate-editor-reason"></p>
+      <p id="candidate-editor-suggestion"></p>
+      <form id="candidate-editor-form">
+        <div class="editor-preview">
+          <video id="clip-preview-video" class="hidden" controls playsinline preload="metadata" aria-label="Pratinjau video sumber"></video>
+          <p id="clip-preview-status" role="status"></p>
+          <button type="button" id="retry-clip-preview" class="btn secondary hidden">Coba muat ulang</button>
+          <div id="clip-preview-timeline" class="hidden">
+            <div class="preview-track" aria-hidden="true"></div>
+            <label class="preview-boundary">
+              <span>Awal klip</span>
+              <input type="range" id="clip-preview-start" min="0" step="1" />
+            </label>
+            <label class="preview-boundary">
+              <span>Akhir klip</span>
+              <input type="range" id="clip-preview-end" min="0" step="1" />
+            </label>
+            <button type="button" id="play-clip-range" class="btn secondary">Putar rentang</button>
+          </div>
+        </div>
+        <div class="row time-row">
+          <div class="input-group">
+            <label for="candidate-editor-start">Waktu mulai</label>
+            <input id="candidate-editor-start" type="text" placeholder="00:00:10 atau 10" required />
+          </div>
+          <div class="input-group">
+            <label for="candidate-editor-end">Waktu selesai</label>
+            <input id="candidate-editor-end" type="text" placeholder="00:01:10 atau 70" required />
+          </div>
+        </div>
         <div class="clip-options-grid">
           <div class="card">
             <div class="card-header">
@@ -195,73 +240,49 @@
           </div>
         </div>
 
-        <!-- CTA Box -->
-        <div class="cta-box card">
-          <div class="input-group">
-            <label for="export-channel-switcher">Channel untuk ekspor</label>
-            <select id="export-channel-switcher"></select>
-          </div>
-        </div>
-
-        <!-- 4. PROGRESS PROCESSOR (Saat Kliping Berjalan) -->
-        <div id="clipper-progress-container" class="card progress-box hidden">
-          <div class="clipper-steps">
-            <div class="step-indicator active" id="step-dl">
-              <span class="step-num">1</span>
-              <span class="step-label">Unduh</span>
-            </div>
-            <div class="step-line" id="line-1"></div>
-            <div class="step-indicator" id="step-stt">
-              <span class="step-num">2</span>
-              <span class="step-label">Subtitel</span>
-            </div>
-            <div class="step-line" id="line-2"></div>
-            <div class="step-indicator" id="step-crop">
-              <span class="step-num">3</span>
-              <span class="step-label">Auto POV</span>
-            </div>
-          </div>
-
-          <div class="progress-info">
-            <span id="clipper-task-name">Mempersiapkan...</span>
-            <span id="clipper-task-pct">0%</span>
-          </div>
-          <div class="progress-bar-outer">
-            <div id="clipper-bar" class="progress-bar-inner" style="width: 0%"></div>
-          </div>
-
-          <!-- Logger Box -->
-          <div class="log-container">
-            <pre id="log-text">Inisialisasi sistem KlipKu...</pre>
-          </div>
-        </div>
-      </div>
-    </main>
-    <dialog id="candidate-editor" aria-labelledby="candidate-editor-title">
-      <div class="settings-heading">
-        <h2 id="candidate-editor-title">Detail kandidat</h2>
-        <form method="dialog"><button class="btn secondary">Tutup</button></form>
-      </div>
-      <p id="candidate-editor-reason"></p>
-      <p id="candidate-editor-suggestion"></p>
-      <form id="candidate-editor-form">
-        <div class="row time-row">
-          <div class="input-group">
-            <label for="candidate-editor-start">Waktu mulai</label>
-            <input id="candidate-editor-start" type="text" placeholder="00:00:10 atau 10" required />
-          </div>
-          <div class="input-group">
-            <label for="candidate-editor-end">Waktu selesai</label>
-            <input id="candidate-editor-end" type="text" placeholder="00:01:10 atau 70" required />
-          </div>
+        <div class="input-group editor-channel">
+          <label for="export-channel-switcher">Channel untuk ekspor</label>
+          <select id="export-channel-switcher"></select>
         </div>
         <p id="candidate-editor-status" role="status"></p>
         <div class="settings-row">
-          <button type="submit" class="btn secondary">Simpan rentang</button>
+          <button type="submit" id="save-editor-range" class="btn secondary">Simpan rentang</button>
           <button type="button" id="reassess-candidate" class="btn secondary">Nilai ulang</button>
           <button type="button" id="export-editor-candidate" class="btn primary">Ekspor klip ini</button>
         </div>
       </form>
+      <!-- 4. PROGRESS PROCESSOR (Saat Kliping Berjalan) -->
+      <div id="clipper-progress-container" class="card progress-box hidden">
+        <div class="clipper-steps">
+          <div class="step-indicator active" id="step-dl">
+            <span class="step-num">1</span>
+            <span class="step-label">Unduh</span>
+          </div>
+          <div class="step-line" id="line-1"></div>
+          <div class="step-indicator" id="step-stt">
+            <span class="step-num">2</span>
+            <span class="step-label">Subtitel</span>
+          </div>
+          <div class="step-line" id="line-2"></div>
+          <div class="step-indicator" id="step-crop">
+            <span class="step-num">3</span>
+            <span class="step-label">Auto POV</span>
+          </div>
+        </div>
+
+        <div class="progress-info">
+          <span id="clipper-task-name">Mempersiapkan...</span>
+          <span id="clipper-task-pct">0%</span>
+        </div>
+        <div class="progress-bar-outer">
+          <div id="clipper-bar" class="progress-bar-inner" style="width: 0%"></div>
+        </div>
+
+        <!-- Logger Box -->
+        <div class="log-container">
+          <pre id="log-text">Inisialisasi sistem KlipKu...</pre>
+        </div>
+      </div>
     </dialog>
     <dialog id="settings-dialog" aria-labelledby="settings-title">
       <div class="settings-heading">

@@ -534,13 +534,6 @@ input:checked + .slider:before {
   }
 }
 
-.cta-box {
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-}
-
 /* ==========================================================================
    SETUP & UTILITY INSTALLATION SCREEN
    ========================================================================== */
@@ -791,6 +784,10 @@ pre {
   color: var(--text-primary);
 }
 
+#candidate-editor {
+  width: min(900px, calc(100% - 32px));
+}
+
 #candidate-editor::backdrop,
 #settings-dialog::backdrop {
   background: rgb(0 0 0 / 60%);
@@ -800,6 +797,7 @@ pre {
   justify-content: space-between;
 }
 
+#candidate-editor .card,
 #settings-dialog .card {
   margin-top: 14px;
   animation: none;
@@ -818,7 +816,8 @@ pre {
 
 
 #candidate-editor-form,
-#candidate-editor-reason {
+#candidate-editor-reason,
+.editor-channel {
   margin-top: 16px;
 }
 
@@ -830,4 +829,120 @@ pre {
 #candidate-editor-status:empty,
 #candidate-editor-suggestion:empty {
   display: none;
+}
+
+.editor-preview {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.editor-preview video {
+  width: 100%;
+  max-height: 42vh;
+  background: #000;
+  border-radius: var(--radius-md);
+}
+
+#clip-preview-status:empty {
+  display: none;
+}
+
+#clip-preview-timeline {
+  display: grid;
+  gap: 8px;
+}
+
+.preview-track {
+  height: 6px;
+  border-radius: 4px;
+  background: linear-gradient(to right,
+    var(--border-color) 0 var(--clip-start, 0%),
+    var(--accent-purple) var(--clip-start, 0%) var(--clip-end, 100%),
+    var(--border-color) var(--clip-end, 100%) 100%);
+}
+
+.preview-boundary {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.preview-boundary input {
+  width: 100%;
+  accent-color: var(--accent-purple);
+}
+
+#play-clip-range,
+#retry-clip-preview {
+  justify-self: start;
+}
+
+.app-header,
+.brand {
+  flex-wrap: wrap;
+}
+
+.header-channel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: 8px;
+}
+
+.header-channel select {
+  max-width: min(225px, 65vw);
+  padding-inline-end: 30px;
+}
+
+#saved-project-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+}
+
+.saved-project-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-link {
+  display: grid;
+  width: 100%;
+  grid-template-columns: clamp(64px, 15vw, 112px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.project-thumbnail {
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  background: var(--bg-primary);
+  border-radius: var(--radius-sm);
+}
+
+.project-thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.project-description {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-description small {
+  color: var(--text-secondary);
+}
+
+.project-count {
+  white-space: nowrap;
 }

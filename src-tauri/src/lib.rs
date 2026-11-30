@@ -11,6 +11,7 @@ mod reframe;
 mod renderer;
 mod clip_analysis;
 mod clip_transcript;
+mod clip_preview;
 
 use clip_analysis::{analyze_clip_candidates, reassess_clip_candidate};
 
@@ -403,6 +404,7 @@ async fn select_folder(app: AppHandle) -> Result<String, String> {
 pub fn run() {
     tauri::Builder::default()
         .manage(clip_analysis::ClipAnalysis::default())
+        .manage(clip_preview::ClipPreview::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -411,7 +413,9 @@ pub fn run() {
             start_clipper,
             select_folder,
             analyze_clip_candidates,
-            reassess_clip_candidate
+            reassess_clip_candidate,
+            clip_preview::prepare_clip_preview,
+            clip_transcript::youtube_video_title
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

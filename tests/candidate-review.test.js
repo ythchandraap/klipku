@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 class Element {
   handlers = new Map();
@@ -10,9 +11,20 @@ class Element {
   classList = {
     add: name => this.classes.add(name),
     remove: name => this.classes.delete(name),
+    contains: name => this.classes.has(name),
     toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name),
   };
-  style = {};
+  style = { setProperty() {} };
+  currentTime = 0;
+  readyState = 0;
+  paused = true;
+
+  setAttribute() {}
+  removeAttribute(name) { delete this[name]; }
+  dispatchEvent(event) { void this.fire(event.type); }
+  load() {}
+  pause() { this.paused = true; }
+  async play() { this.paused = false; }
 
   addEventListener(event, handler) { this.handlers.set(event, handler); }
   async fire(event) { await this.handlers.get(event)?.({ preventDefault() {} }); }
@@ -23,6 +35,15 @@ class Element {
   close() { this.open = false; }
   querySelector() { return new Element(); }
 }
+
+test("clip export controls and detailed progress are inside the editor", () => {
+  const html = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  const editor = html.match(/<dialog id="candidate-editor"[\s\S]*?<\/dialog>/)[0];
+  for (const id of ["sub-color", "pov-tracking", "export-channel-switcher", "clipper-progress-container"]) {
+    assert.ok(editor.includes(`id="${id}"`));
+    assert.equal(html.split(`id="${id}"`).length, 2);
+  }
+});
 
 test("candidate selection and edits reach the existing Tauri export command", async () => {
   const elements = new Map();
@@ -48,6 +69,7 @@ test("candidate selection and edits reach the existing Tauri export command", as
   globalThis.window = window;
   window.__TAURI__ = {
     core: {
+      convertFileSrc: path => `asset://localhost${path}`,
       async invoke(command, args) {
         requests.push({ command, args });
         switch (command) {
@@ -65,6 +87,8 @@ test("candidate selection and edits reach the existing Tauri export command", as
           case "reassess_clip_candidate":
             if (failReassessment) throw new Error("Ollama tidak tersedia.");
             return { reason: "Pembuka lebih langsung.", suggestion: null };
+          case "prepare_clip_preview": return "/tmp/preview.mp4";
+          case "youtube_video_title": return "Judul Video Uji";
           case "start_clipper": return args.savePath;
           case "select_folder": return "/exports";
           default: throw new Error(`Unexpected command ${command}`);
@@ -91,8 +115,9 @@ test("candidate selection and edits reach the existing Tauri export command", as
     assert.equal(element("channel-switcher").value, "KlipKu Channel");
     assert.deepEqual(element("channel-switcher").children.map(option => option.value), ["", "Channel Lama", "KlipKu Channel"]);
     assert.equal(element("export-channel-switcher").value, "KlipKu Channel");
-    element("export-channel-switcher").value = "Channel Lama";
-    await element("export-channel-switcher").fire("change");
+    element("header-channel-switcher").value = "Channel Lama";
+    await element("header-channel-switcher").fire("change");
+    assert.equal(element("export-channel-switcher").value, "Channel Lama");
     assert.equal(element("channel-switcher").value, "Channel Lama");
     assert.equal(element("save-path").value, "/exports");
     element("yt-url").value = "https://youtu.be/abcdefghijk";
@@ -108,8 +133,27 @@ test("candidate selection and edits reach the existing Tauri export command", as
     assert.equal(element("candidate-editor").open, true);
     assert.equal(element("candidate-editor-start").value, "00:00:08");
     assert.equal(element("candidate-editor-end").value, "00:00:42");
-    element("candidate-editor-start").value = "00:00:12.500";
-    await element("candidate-editor-start").fire("input");
+    const video = element("clip-preview-video");
+    assert.equal(video.src, "asset://localhost/tmp/preview.mp4");
+    video.duration = 180;
+    video.readyState = 1;
+    await video.fire("loadedmetadata");
+    assert.equal(element("clip-preview-timeline").classes.has("hidden"), false);
+    assert.equal(video.currentTime, 8);
+    element("clip-preview-start").value = "12500";
+    await element("clip-preview-start").fire("input");
+    assert.equal(element("candidate-editor-start").value, "00:00:12.500");
+    assert.equal(video.currentTime, 12.5);
+    element("clip-preview-end").value = "41000";
+    await element("clip-preview-end").fire("input");
+    assert.equal(element("candidate-editor-end").value, "00:00:41");
+    await element("play-clip-range").fire("click");
+    assert.equal(video.paused, false);
+    assert.equal(video.currentTime, 12.5);
+    video.currentTime = 41.5;
+    await video.fire("timeupdate");
+    assert.equal(video.paused, true);
+    assert.equal(video.currentTime, 41);
     assert.match(element("candidate-editor-status").textContent, /batas sebelumnya/);
     await element("reassess-candidate").fire("click");
     assert.match(element("candidate-editor-status").textContent, /gagal/);
@@ -122,11 +166,14 @@ test("candidate selection and edits reach the existing Tauri export command", as
     assert.equal(element("candidate-editor-start").value, "00:01:05");
     assert.equal(element("candidate-editor-end").value, "00:01:35");
     await element("export-editor-candidate").fire("click");
+    assert.equal(element("candidate-editor").open, true);
+    assert.match(element("candidate-editor-status").textContent, /Tersimpan di/);
     const individual = requests.at(-1);
     assert.match(individual.args.savePath, /_kandidat-2\.mp4$/);
 
     await element("add-manual-clip").fire("click");
-    assert.equal(element("candidate-editor-start").value, "");
+    assert.equal(element("candidate-editor-start").value, "00:00:00");
+    assert.equal(element("candidate-editor-end").value, "00:00:30");
     element("candidate-editor-start").value = "120";
     element("candidate-editor-end").value = "150";
     await element("candidate-editor-form").fire("submit");
@@ -134,7 +181,7 @@ test("candidate selection and edits reach the existing Tauri export command", as
     const batch = requests.slice(-3);
     assert.deepEqual(batch.map(call => call.command), ["start_clipper", "start_clipper", "start_clipper"]);
     assert.deepEqual(batch.map(call => [call.args.startTime, call.args.endTime]), [
-      ["00:00:12.500", "00:00:42"], ["00:01:05", "00:01:35"], ["120", "150"],
+      ["00:00:12.500", "00:00:41"], ["00:01:05", "00:01:35"], ["120", "150"],
     ]);
     assert.match(batch[0].args.savePath, /_kandidat-1\.mp4$/);
     assert.match(batch[1].args.savePath, /_kandidat-2\.mp4$/);
@@ -145,8 +192,43 @@ test("candidate selection and edits reach the existing Tauri export command", as
     await element("change-video").fire("click");
     assert.equal(element("yt-url").value, "");
     assert.equal(element("clip-workspace").classes.has("hidden"), true);
+    elements.clear();
+    await window.fire("DOMContentLoaded");
+    assert.equal(element("header-channel-switcher").value, "Channel Lama");
+    const openSaved = element("saved-project-list").children[0].children[0];
+    assert.equal(openSaved.children[0].children[0].src, "https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg");
+    assert.equal(openSaved.children[1].children[0].textContent, "Judul Video Uji");
+    assert.equal(openSaved.children[1].children[1].textContent, "https://youtu.be/abcdefghijk");
+    assert.equal(openSaved.children[2].textContent, "3 klip");
+    assert.equal(requests.filter(call => call.command === "youtube_video_title").length, 1);
+    const previousRequests = requests.length;
+    await openSaved.fire("click");
+    const restored = element("candidate-list").children;
+    assert.match(restored[0].children[0].textContent, /00:00:12.500 – 00:00:41/);
+    assert.match(restored[2].children[0].textContent, /Klip manual/);
+    assert.ok(restored[1].children.some(node => node.textContent === `Tersimpan di ${batch[1].args.savePath}`));
+    assert.equal(requests.length, previousRequests);
+    await element("change-video").fire("click");
+    element("yt-url").value = "https://www.youtube.com/watch?v=abcdefghijk";
+    await element("video-source-form").fire("submit");
+    assert.equal(element("candidate-list").children.length, 3);
+    assert.equal(requests.length, previousRequests);
+    await element("change-video").fire("click");
+    const deleteProject = element("saved-project-list").children[0].children[1];
+    let confirmDelete = false;
+    window.confirm = message => {
+      assert.match(message, /File video yang sudah diekspor tetap ada/);
+      return confirmDelete;
+    };
+    await deleteProject.fire("click");
+    assert.equal(element("saved-project-list").children.length, 1);
+    confirmDelete = true;
+    await deleteProject.fire("click");
+    assert.equal(element("saved-project-list").children.length, 0);
+    assert.deepEqual(JSON.parse(preferences.get("klipku.projects.v1")), []);
+    assert.equal(requests.length, previousRequests);
     failAnalysis = true;
-    element("yt-url").value = "https://youtu.be/abcdefghijk";
+    element("yt-url").value = "https://youtu.be/abcdefghijl";
     await element("video-source-form").fire("submit");
     assert.match(element("clip-workspace-status").textContent, /Analisis gagal/);
     assert.equal(element("clip-workspace").classes.has("hidden"), false);
